@@ -891,7 +891,7 @@ pages['/my-requests'] = function () {
       pg.rows.map(function (u) { var self = u.user_id === me.user_id; return '<tr><td data-label="ID"><code>' + u.user_id + '</code></td><td data-label="Name">' + esc(u.full_name) + '</td><td data-label="E-mail">' + esc(u.email) + '</td><td data-label="Role"><select data-userrole="' + u.user_id + '"' + (self ? ' disabled' : '') + '>' + ROLES.map(function (r) { return opt(r, r, u.role === r); }).join('') + '</select></td><td data-label="Status"><span class="badge">' + u.status + '</span></td><td class="actions">' + (self ? '<span class="hint">you</span>' : '<button class="btn small ghost" data-toggle="' + u.user_id + '">' + (u.status === 'active' ? 'Deactivate' : 'Activate') + '</button>') + '</td></tr>'; }).join('') + '</tbody></table></div>' + pager('/users', p, pg.page, pg.pages) + '</div>';
   };
   pages['/activity'] = function (P) {
-    pages['/activity'] = function (P) {
+  
   if (role() !== 'admin') return denied();
 
   var p = P.p;
@@ -950,8 +950,6 @@ pages['/my-requests'] = function () {
     pager('/activity', p, pg.page, pg.pages) +
     '</div>';
 };
-  };
-
   // ---------- actions ("transactions": validate everything, then apply all changes together or none)
   function plantedFrom(bid, except) { return S.plantings.filter(function (p) { return p.batch_id === bid && p.planting_id !== except; }).reduce(function (a, p) { return a + p.quantity; }, 0); }
 
