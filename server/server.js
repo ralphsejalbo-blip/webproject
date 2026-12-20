@@ -2272,6 +2272,324 @@ app.delete(
 );
 
 
+// ==========================================
+// PLANTING APPOINTMENT REQUEST API
+// ==========================================
+
+// Allowed request statuses
+const plantingRequestStatuses = [
+    'pending',
+    'approved',
+    'rejected',
+    'in_warehouse',
+    'shipping',
+    'arrived_at_site',
+    'planting_ongoing',
+    'awaiting_verification',
+    'completed'
+];
+
+
+// 1. SUBMIT A PLANTING REQUEST
+// All logged-in users can submit requests.
+
+app.post('/api/planting-requests', requireAuth, async (req, res) => {
+    try {
+        const {
+            site_id,
+            requested_date,
+            requested_time,
+            seedling_quantity,
+            message
+        } = req.body;
+
+        const quantity = Number(seedling_quantity);
+
+        if (
+            typeof site_id !== 'string' ||
+            !site_id.trim() ||
+            typeof requested_date !== 'string' ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(requested_date) ||
+            isNaN(Date.parse(requested_date + 'T00:00:00Z')) ||
+            typeof requested_time !== 'string' ||
+            !requested_time.trim() ||
+            !Number.isInteger(quantity) ||
+            quantity <= 0
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please provide valid planting request information.'
+            });
+        }
+
+        if (
+            message != null &&
+            (typeof message !== 'string' || message.length > 5000)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Message must not exceed 5000 characters.'
+            });
+        }
+
+        // Check that the selected site exists.
+        const [sites] = await db.query(
+            'SELECT site_id FROM sites WHERE site_id = ?',
+            [site_id.trim()]
+        );
+
+        if (sites.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Selected planting site was not found.'
+            });
+        }
+
+        // Always use the logged-in user's ID.
+        const [result] = await db.query(
+            `INSERT INTO planting_requests
+            (
+                user_id,
+                site_id,
+                requested_date,
+                requested_time,
+                seedling_quantity,
+                message,
+                status
+            )
+            VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
+            [
+                req.user.user_id,
+                site_id.trim(),
+                requested_date,
+                requested_time.trim(),
+                quantity,
+                message ? message.trim() : null
+            ]
+        );
+
+        res.status(201).json({
+            success: true,
+            message: 'Planting appointment request submitted successfully.',
+            request_id: result.insertId
+        });
+
+    } catch (error) {
+        console.error('Submit planting request error:', error);
+
+        res.status(500).json({
+            success: false,
+            message: 'Failed to submit planting request.'
+        });
+    }
+});
+
+
+// 2. VIEW MY PLANTING REQUESTS
+// Users can only view their own requests.
+
+app.get('/api/planting-requests/my', requireAuth, async (req, res) => {
+    try {
+        const [requests] = await db.query(
+            `SELECT
+                pr.*,
+                s.site_name
+             FROM planting_requests pr
+             LEFT JOIN sites s
+                ON s.site_id = pr.site_id
+             WHERE pr.user_id = ?
+             ORDER BY pr.created_at DESC`,
+            [req.user.user_id]
+        );
+
+        res.json({
+            success: true,
+            requests
+        });
+
+    } catch (error) {
+        console.error('Get my planting requests error:', error);
+
+        res.status(500).json({
+            success: false,
+            message: 'Failed to retrieve your planting requests.'
+        });
+    }
+});
+
+
+// 3. ADMIN VIEW ALL PLANTING REQUESTS
+// Only administrators can view all requests.
+
+app.get(
+    '/api/admin/planting-requests',
+    requireAuth,
+    requireRole('admin'),
+    async (req, res) => {
+        try {
+            const [requests] = await db.query(
+                `SELECT
+                    pr.*,
+                    s.site_name,
+                    u.full_name,
+                    u.username,
+                    u.email
+                 FROM planting_requests pr
+                 LEFT JOIN sites s
+                    ON s.site_id = pr.site_id
+                 LEFT JOIN users u
+                    ON u.user_id = pr.user_id
+                 ORDER BY pr.created_at DESC`
+            );
+
+            res.json({
+                success: true,
+                requests
+            });
+
+        } catch (error) {
+            console.error('Admin get planting requests error:', error);
+
+            res.status(500).json({
+                success: false,
+                message: 'Failed to retrieve planting requests.'
+            });
+        }
+    }
+);
+
+
+// 4. ADMIN APPROVE, REJECT, OR UPDATE REQUEST STATUS
+// Only administrators can change request statuses.
+
+app.patch(
+    '/api/admin/planting-requests/:id/status',
+    requireAuth,
+    requireRole('admin'),
+    async (req, res) => {
+        try {
+            const requestId = Number(req.params.id);
+            const { status, admin_notes } = req.body;
+
+            if (
+                !Number.isInteger(requestId) ||
+                requestId <= 0 ||
+                !plantingRequestStatuses.includes(status)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid request ID or status.'
+                });
+            }
+
+            if (
+                admin_notes != null &&
+                (typeof admin_notes !== 'string' ||
+                 admin_notes.length > 5000)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Admin notes must not exceed 5000 characters.'
+                });
+            }
+
+            const [result] = await db.query(
+                `UPDATE planting_requests
+                 SET
+                    status = ?,
+                    admin_notes = ?,
+                    reviewed_by = CASE
+                        WHEN ? IN ('approved', 'rejected')
+                        THEN ?
+                        ELSE reviewed_by
+                    END
+                 WHERE request_id = ?`,
+                [
+                    status,
+                    admin_notes ? admin_notes.trim() : null,
+                    status,
+                    req.user.user_id,
+                    requestId
+                ]
+            );
+
+            if (result.affectedRows === 0) {
+                return res.status(404).json({
+                    success: false,
+                    message: 'Planting request not found.'
+                });
+            }
+
+            res.json({
+                success: true,
+                message: `Planting request status updated to ${status}.`
+            });
+
+        } catch (error) {
+            console.error('Update planting request status error:', error);
+
+            res.status(500).json({
+                success: false,
+                message: 'Failed to update planting request.'
+            });
+        }
+    }
+);
+
+
+// 5. USER MARKS PLANTING AS FINISHED
+// Users can only finish their own ongoing planting request.
+// The administrator must verify it before it becomes completed.
+
+app.patch(
+    '/api/planting-requests/:id/finish',
+    requireAuth,
+    async (req, res) => {
+        try {
+            const requestId = Number(req.params.id);
+
+            if (!Number.isInteger(requestId) || requestId <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid planting request ID.'
+                });
+            }
+
+            const [result] = await db.query(
+                `UPDATE planting_requests
+                 SET status = 'awaiting_verification'
+                 WHERE request_id = ?
+                   AND user_id = ?
+                   AND status = 'planting_ongoing'`,
+                [
+                    requestId,
+                    req.user.user_id
+                ]
+            );
+
+            if (result.affectedRows === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Request not found or planting is not currently ongoing.'
+                });
+            }
+
+            res.json({
+                success: true,
+                message: 'Planting marked as finished. Waiting for administrator verification.'
+            });
+
+        } catch (error) {
+            console.error('Finish planting request error:', error);
+
+            res.status(500).json({
+                success: false,
+                message: 'Failed to finish planting request.'
+            });
+        }
+    }
+);
+
 // Start server
 app.listen(PORT, () => {
     console.log(`TPMS server running at http://localhost:${PORT}`);
