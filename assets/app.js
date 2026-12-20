@@ -1107,11 +1107,13 @@ return '/dashboard';
 },
     
 
+
 plantingRequest: async function (f) {
     var quantity = parseInt(f.seedling_quantity, 10);
 
     if (
         !f.site_id ||
+        !f.species_id ||
         !f.requested_date ||
         f.requested_date < today() ||
         !f.requested_time ||
@@ -1133,6 +1135,7 @@ plantingRequest: async function (f) {
                 },
                 body: JSON.stringify({
                     site_id: f.site_id,
+                    species_id: f.species_id,
                     requested_date: f.requested_date,
                     requested_time: f.requested_time,
                     seedling_quantity: quantity,
@@ -1158,7 +1161,6 @@ plantingRequest: async function (f) {
         return null;
     }
 },
-
 
 
 planting: async function (f) {
