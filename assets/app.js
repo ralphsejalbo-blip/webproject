@@ -1823,6 +1823,7 @@ if (location.hash.indexOf('#/planting-requests') === 0) {
             '<th>Site</th>' +
             '<th>Seedling</th>' +
             '<th>Date</th>' +
+            '<th>Time</th>' +
             '<th>Quantity</th>' +
             '<th>Status</th>' +
             '<th>Action</th>' +
@@ -1847,7 +1848,6 @@ if (location.hash.indexOf('#/planting-requests') === 0) {
           esc(r.request_id) + '">Reject</button>'
         : '-') +
 '</td>' +
-'</tr>';
 
                     '</tr>';
             }).join('') +
