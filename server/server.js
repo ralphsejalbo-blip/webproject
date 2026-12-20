@@ -2293,10 +2293,14 @@ const plantingRequestStatuses = [
 // 1. SUBMIT A PLANTING REQUEST
 // All logged-in users can submit requests.
 
+
 app.post('/api/planting-requests', requireAuth, async (req, res) => {
+    let connection;
+
     try {
         const {
             site_id,
+            species_id,
             requested_date,
             requested_time,
             seedling_quantity,
@@ -2308,6 +2312,8 @@ app.post('/api/planting-requests', requireAuth, async (req, res) => {
         if (
             typeof site_id !== 'string' ||
             !site_id.trim() ||
+            typeof species_id !== 'string' ||
+            !species_id.trim() ||
             typeof requested_date !== 'string' ||
             !/^\d{4}-\d{2}-\d{2}$/.test(requested_date) ||
             isNaN(Date.parse(requested_date + 'T00:00:00Z')) ||
@@ -2332,35 +2338,83 @@ app.post('/api/planting-requests', requireAuth, async (req, res) => {
             });
         }
 
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+
         // Check that the selected site exists.
-        const [sites] = await db.query(
+        const [sites] = await connection.query(
             'SELECT site_id FROM sites WHERE site_id = ?',
             [site_id.trim()]
         );
 
         if (sites.length === 0) {
+            await connection.rollback();
             return res.status(404).json({
                 success: false,
                 message: 'Selected planting site was not found.'
             });
         }
 
-        // Always use the logged-in user's ID.
-        const [result] = await db.query(
+        // Get the actual seedling name from the database.
+        const [species] = await connection.query(
+            'SELECT species_id, common_name FROM species WHERE species_id = ?',
+            [species_id.trim()]
+        );
+
+        if (species.length === 0) {
+            await connection.rollback();
+            return res.status(404).json({
+                success: false,
+                message: 'Selected seedling species was not found.'
+            });
+        }
+
+        // Lock all batches belonging to this species.
+        const [batches] = await connection.query(
+            `SELECT batch_id, quantity_available
+             FROM batches
+             WHERE species_id = ?
+             FOR UPDATE`,
+            [species_id.trim()]
+        );
+
+        // Combine stock from all batches.
+        const availableStock = batches.reduce(
+            (total, batch) =>
+                total + Number(batch.quantity_available || 0),
+            0
+        );
+
+        if (quantity > availableStock) {
+            await connection.rollback();
+
+            return res.status(400).json({
+                success: false,
+                message: 'Not enough seedlings available. Only ' +
+                    availableStock + ' are currently available.'
+            });
+        }
+
+        // Save the request without deducting inventory.
+        const [result] = await connection.query(
             `INSERT INTO planting_requests
             (
                 user_id,
                 site_id,
+                species_id,
+                seedling_name,
                 requested_date,
                 requested_time,
                 seedling_quantity,
                 message,
                 status
             )
-            VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
             [
                 req.user.user_id,
                 site_id.trim(),
+                species[0].species_id,
+                species[0].common_name,
                 requested_date,
                 requested_time.trim(),
                 quantity,
@@ -2368,21 +2422,35 @@ app.post('/api/planting-requests', requireAuth, async (req, res) => {
             ]
         );
 
+        await connection.commit();
+
         res.status(201).json({
             success: true,
             message: 'Planting appointment request submitted successfully.',
-            request_id: result.insertId
+            request_id: result.insertId,
+            seedling_name: species[0].common_name,
+            available_stock: availableStock
         });
 
     } catch (error) {
+        if (connection) {
+            await connection.rollback();
+        }
+
         console.error('Submit planting request error:', error);
 
         res.status(500).json({
             success: false,
             message: 'Failed to submit planting request.'
         });
+
+    } finally {
+        if (connection) {
+            connection.release();
+        }
     }
 });
+
 
 
 // 2. VIEW MY PLANTING REQUESTS
