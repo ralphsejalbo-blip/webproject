@@ -129,7 +129,20 @@ function save() {
   // ---------- layout
   function layout(route, body) {
     var u = user(), nav = '';
-    var items = [['/dashboard', 'Dashboard'], ['/plantings', 'Plantings'], ['/monitoring', 'Monitoring'], ['/sites', 'Sites'], ['/species', 'Species'], ['/batches', 'Seedlings'], ['/reports', 'Reports']];
+    var items = [
+    ['/dashboard', 'Dashboard'],
+    ['/plantings', 'Plantings'],
+    ['/monitoring', 'Monitoring'],
+    ['/sites', 'Sites'],
+    ['/species', 'Species'],
+    ['/batches', 'Seedlings'],
+    ['/reports', 'Reports'],
+    ['/my-requests', 'My Planting Requests']
+];
+
+if (role() === 'admin') {
+    items.push(['/planting-requests', 'Manage Requests']);
+}
     if (role() === 'admin') items.push(['/users', 'Users'], ['/activity', 'Audit log']);
     if (u) {
       items.forEach(function (i) { nav += '<a href="#' + i[0] + '"' + (route === i[0] ? ' class="active"' : '') + '>' + i[1] + '</a>'; });
@@ -819,6 +832,56 @@ pages['/batches'] = function (P) {
       tbl('Top planters', 'Planter', agg(function (pl) { return name(pl.planted_by); }).slice(0, 10));
   };
 
+  
+pages['/my-requests'] = function () {
+    var siteOptions = S.sites.map(function (s) {
+        return '<option value="' + esc(s.site_id) + '">' +
+            esc(s.site_name) +
+            '</option>';
+    }).join('');
+
+    return '<div class="pagehead">' +
+        '<div><h1>My Planting Requests</h1>' +
+        '<p>Request a planting appointment at one of our planting sites.</p></div>' +
+        '</div>' +
+
+        '<div class="card">' +
+        '<h2>Request a Planting Appointment</h2>' +
+
+        '<form data-form="plantingRequest">' +
+
+        '<label>Planting Site</label>' +
+        '<select name="site_id" required>' +
+        '<option value="">Select a planting site</option>' +
+        siteOptions +
+        '</select>' +
+
+        '<label>Preferred Date</label>' +
+        '<input type="date" name="requested_date" min="' + today() + '" required>' +
+
+        '<label>Preferred Time</label>' +
+        '<input type="time" name="requested_time" required>' +
+
+        '<label>Number of Seedlings</label>' +
+        '<input type="number" name="seedling_quantity" min="1" required>' +
+
+        '<label>Message (Optional)</label>' +
+        '<textarea name="message" rows="4" maxlength="5000" placeholder="Additional details..."></textarea>' +
+
+        '<button class="btn" type="submit">Submit Planting Request</button>' +
+
+        '</form>' +
+        '</div>' +
+
+        '<div class="card">' +
+        '<h2>My Submitted Requests</h2>' +
+        '<div id="my-requests-list">' +
+        '<p>Loading your requests...</p>' +
+        '</div>' +
+        '</div>';
+};
+
+
   var ROLES = ['admin', 'coordinator', 'volunteer'];
   pages['/users'] = function (P) {
     if (role() !== 'admin') return denied();
@@ -1045,6 +1108,60 @@ return '/dashboard';
     }
 },
     
+
+plantingRequest: async function (f) {
+    var quantity = parseInt(f.seedling_quantity, 10);
+
+    if (
+        !f.site_id ||
+        !f.requested_date ||
+        f.requested_date < today() ||
+        !f.requested_time ||
+        !Number.isInteger(quantity) ||
+        quantity < 1
+    ) {
+        flash('error', 'Please complete all required fields correctly.');
+        return null;
+    }
+
+    try {
+        var response = await fetch(
+            'https://tpms-zvee.onrender.com/api/planting-requests',
+            {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    site_id: f.site_id,
+                    requested_date: f.requested_date,
+                    requested_time: f.requested_time,
+                    seedling_quantity: quantity,
+                    message: f.message || ''
+                })
+            }
+        );
+
+        var result = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(
+                result.message || 'Failed to submit planting request.'
+            );
+        }
+
+        flash('success', 'Your planting request was submitted successfully!');
+        return '/my-requests';
+
+    } catch (error) {
+        console.error('Planting request error:', error);
+        flash('error', error.message || 'Unable to submit your request.');
+        return null;
+    }
+},
+
+
 
 planting: async function (f) {
     var qty = parseInt(f.quantity, 10);
@@ -1561,6 +1678,58 @@ async function remove(kind, id) {
     initUi();
   }
   function initUi() {
+
+    // Load the logged-in user's planting requests.
+    if (location.hash.indexOf('#/my-requests') === 0) {
+        fetch('https://tpms-zvee.onrender.com/api/planting-requests/my', {
+            credentials: 'include'
+        })
+        .then(function (response) {
+            return response.json();
+        })
+        .then(function (result) {
+            var box = document.getElementById('my-requests-list');
+
+            if (!box) return;
+
+            if (!result.success) {
+                box.innerHTML = '<p class="empty">Could not load your requests.</p>';
+                return;
+            }
+
+            if (!result.requests || !result.requests.length) {
+                box.innerHTML = '<p class="empty">You have not submitted any planting requests yet.</p>';
+                return;
+            }
+
+            box.innerHTML = '<div class="tablewrap"><table class="stack">' +
+                '<thead><tr>' +
+                '<th>Site</th>' +
+                '<th>Date</th>' +
+                '<th>Time</th>' +
+                '<th>Seedlings</th>' +
+                '<th>Status</th>' +
+                '</tr></thead><tbody>' +
+
+                result.requests.map(function (r) {
+                    return '<tr>' +
+                        '<td data-label="Site">' + esc(r.site_name) + '</td>' +
+                        '<td data-label="Date">' + esc(String(r.requested_date).slice(0, 10)) + '</td>' +
+                        '<td data-label="Time">' + esc(r.requested_time) + '</td>' +
+                        '<td data-label="Seedlings">' + num(r.seedling_quantity) + '</td>' +
+                        '<td data-label="Status">' + badge(r.status) + '</td>' +
+                        '</tr>';
+                }).join('') +
+
+                '</tbody></table></div>';
+        })
+        .catch(function (error) {
+            console.error('Load planting requests error:', error);
+            var box = document.getElementById('my-requests-list');
+            if (box) box.innerHTML = '<p class="empty">Unable to connect to the server.</p>';
+        });
+    }
+
     var tg = app.querySelector('.navtoggle'), nav = document.getElementById('mainnav');
     if (tg) tg.onclick = function () { var o = nav.classList.toggle('open'); tg.setAttribute('aria-expanded', o ? 'true' : 'false'); };
     var batch = document.getElementById('batch_id'), qty = document.getElementById('quantity'), hint = document.getElementById('stockhint');
