@@ -2112,7 +2112,10 @@ if (t.hasAttribute('data-start-request')) {
 
     var requestId = t.getAttribute('data-start-request');
 
-    if (!window.confirm('Are you ready to start planting?')) {
+    if (!window.confirm(
+    'Are you sure you want to start planting?\n\n' +
+    'The system will automatically record the date and time you started.'
+)) {
         return;
     }
 
@@ -2211,7 +2214,10 @@ if (t.hasAttribute('data-request-action')) {
 
     var requestId = t.getAttribute('data-finish-request');
 
-    if (!window.confirm('Are you sure you have finished this planting?')) {
+    if (!window.confirm(
+    'Have you finished planting all the requested seedlings?\n\n' +
+    'Your planting record will be submitted to the administrator for verification.'
+)) {
         return;
     }
 
