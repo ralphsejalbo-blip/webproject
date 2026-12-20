@@ -1700,14 +1700,15 @@ async function remove(kind, id) {
                 return;
             }
 
-            box.innerHTML = '<div class="tablewrap"><table class="stack">' +
-                '<thead><tr>' +
-                '<th>Site</th>' +
-                '<th>Date</th>' +
-                '<th>Time</th>' +
-                '<th>Seedlings</th>' +
-                '<th>Status</th>' +
-                '</tr></thead><tbody>' +
+     box.innerHTML = '<div class="tablewrap"><table class="stack">' +
+        '<thead><tr>' +
+        '<th>Site</th>' +
+        '<th>Date</th>' +
+        '<th>Time</th>' +
+        '<th>Seedlings</th>' +
+        '<th>Status</th>' +
+        '<th>Action</th>' +
+        '</tr></thead><tbody>' +
 
                 result.requests.map(function (r) {
                     return '<tr>' +
@@ -1716,6 +1717,15 @@ async function remove(kind, id) {
                         '<td data-label="Time">' + esc(r.requested_time) + '</td>' +
                         '<td data-label="Seedlings">' + num(r.seedling_quantity) + '</td>' +
                         '<td data-label="Status">' + badge(r.status) + '</td>' +
+
+'<td data-label="Action">' +
+    (r.status === 'planting_ongoing'
+        ? '<button class="btn" type="button" data-finish-request="' +
+          esc(r.request_id) + '">Finish Planting</button>'
+        : '-') +
+'</td>' +
+
+'</tr>';
                         '</tr>';
                 }).join('') +
 
