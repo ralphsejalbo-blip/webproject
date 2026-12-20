@@ -1111,18 +1111,31 @@ return '/dashboard';
 plantingRequest: async function (f) {
     var quantity = parseInt(f.seedling_quantity, 10);
 
-    if (
-        !f.site_id ||
-        !f.species_id ||
-        !f.requested_date ||
-        f.requested_date < today() ||
-        !f.requested_time ||
-        !Number.isInteger(quantity) ||
-        quantity < 1
-    ) {
-        flash('error', 'Please complete all required fields correctly.');
-        return null;
-    }
+  
+console.log('Planting request form values:', f);
+console.log('Parsed quantity:', quantity);
+console.log('Today:', today());
+
+if (
+    !f.site_id ||
+    !f.species_id ||
+    !f.requested_date ||
+    f.requested_date < today() ||
+    !f.requested_time ||
+    !Number.isInteger(quantity) ||
+    quantity < 1
+) {
+    console.log('Validation failed:', {
+        site_id: f.site_id,
+        species_id: f.species_id,
+        requested_date: f.requested_date,
+        requested_time: f.requested_time,
+        quantity: quantity
+    });
+
+    flash('error', 'Please complete all required fields correctly.');
+    return null;
+}
 
     try {
         var response = await fetch(
