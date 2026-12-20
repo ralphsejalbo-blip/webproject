@@ -756,10 +756,11 @@ pages['/batches'] = function (P) {
     '<th>Batch ID</th>' +
     '<th>Species</th>' +
     '<th>Source Nursery</th>' +
-    '<th>Date Received</th>' +
-    '<th class="num">Total Seedlings</th>' +
-    '<th class="num">Available Seedlings</th>' +
-    '<th>Actions</th>' +
+    '<th>Date</th>' +
+    '<th>Time</th>' +
+    '<th>Quantity</th>' +
+    '<th>Status</th>' +
+    '<th>Action</th>' +
     '</tr>' +
     '</thead>' +
 
