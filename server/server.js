@@ -2046,15 +2046,16 @@ app.post(
             }
 
             // Move approved request to awaiting verification.
-            if (requestId !== null) {
-                await connection.query(
-                    `UPDATE planting_requests
-                     SET status = 'awaiting_verification'
-                     WHERE request_id = ?
-                       AND status = 'planting_ongoing'`,
-                    [requestId]
-                );
-            }
+          if (requestId !== null) {
+    await connection.query(
+        `UPDATE planting_requests
+         SET status = 'awaiting_verification',
+             finished_at = NOW()
+         WHERE request_id = ?
+           AND status = 'planting_ongoing'`,
+        [requestId]
+    );
+}
 
             await connection.commit();
 
@@ -2682,6 +2683,43 @@ app.get('/api/planting-requests/my', requireAuth, async (req, res) => {
     }
 });
 
+// Get the logged-in user's planting history.
+app.get('/api/planting-requests/history', requireAuth, async (req, res) => {
+    try {
+        const [history] = await db.query(
+            `SELECT
+                pr.request_id,
+                COALESCE(sp.common_name, pr.seedling_name, pr.species_id) AS species_name,
+                s.site_name,
+                pr.seedling_quantity,
+                pr.started_at,
+                pr.finished_at,
+                pr.status
+             FROM planting_requests pr
+             LEFT JOIN sites s
+                ON s.site_id = pr.site_id
+             LEFT JOIN species sp
+                ON sp.species_id = pr.species_id
+             WHERE pr.user_id = ?
+               AND pr.started_at IS NOT NULL
+             ORDER BY pr.started_at DESC`,
+            [req.user.user_id]
+        );
+
+        res.json({
+            success: true,
+            history
+        });
+
+    } catch (error) {
+        console.error('Planting history error:', error);
+
+        res.status(500).json({
+            success: false,
+            message: 'Unable to load your planting history.'
+        });
+    }
+});
 
 // 3. ADMIN VIEW ALL PLANTING REQUESTS
 // Only administrators can view all requests.
@@ -2728,7 +2766,66 @@ app.get(
 // Only administrators can change request statuses.
 
 
+// Start planting an approved request.
+app.patch(
+    '/api/planting-requests/:id/start',
+    requireAuth,
+    async (req, res) => {
+        const connection = await db.getConnection();
 
+        try {
+            const requestId = Number(req.params.id);
+
+            const [rows] = await connection.query(
+                `SELECT *
+                 FROM planting_requests
+                 WHERE request_id = ? AND user_id = ?
+                 FOR UPDATE`,
+                [requestId, req.user.user_id]
+            );
+app.patch
+            if (!rows.length) {
+                return res.status(404).json({
+                    success: false,
+                    message: 'Planting request not found.'
+                });
+            }
+
+            const request = rows[0];
+
+            if (request.status !== 'arrived_at_site') {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Your seedlings must arrive at the site before planting.'
+                });
+            }
+
+            await connection.query(
+                `UPDATE planting_requests
+                 SET status = 'planting_ongoing',
+                     started_at = NOW()
+                 WHERE request_id = ?`,
+                [requestId]
+            );
+
+            res.json({
+                success: true,
+                message: 'Planting started successfully!'
+            });
+
+        } catch (error) {
+            console.error('Start planting error:', error);
+
+            res.status(500).json({
+                success: false,
+                message: 'Unable to start planting.'
+            });
+
+        } finally {
+            connection.release();
+        }
+    }
+);
 app.patch(
     '/api/admin/planting-requests/:id/status',
     requireAuth,
@@ -2997,17 +3094,18 @@ app.patch(
                 });
             }
 
-            const [result] = await db.query(
-                `UPDATE planting_requests
-                 SET status = 'awaiting_verification'
-                 WHERE request_id = ?
-                   AND user_id = ?
-                   AND status = 'planting_ongoing'`,
-                [
-                    requestId,
-                    req.user.user_id
-                ]
-            );
+                const [result] = await db.query(
+        `UPDATE planting_requests
+        SET status = 'awaiting_verification',
+            finished_at = NOW()
+        WHERE request_id = ?
+        AND user_id = ?
+        AND status = 'planting_ongoing'`,
+        [
+            requestId,
+            req.user.user_id
+    ]
+);
 
             if (result.affectedRows === 0) {
                 return res.status(400).json({

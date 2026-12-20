@@ -144,6 +144,7 @@ if (role() === 'admin') {
     items.push(['/planting-requests', 'Manage Requests']);
 } else {
     items.push(['/my-requests', 'My Planting Requests']);
+    items.push(['/planting-history', 'My Planting History']);
 }
     if (role() === 'admin') items.push(['/users', 'Users'], ['/activity', 'Audit log']);
     if (u) {
@@ -904,6 +905,22 @@ var speciesOptions = S.species.map(function (s) {
         '<h2>My Submitted Requests</h2>' +
         '<div id="my-requests-list">' +
         '<p>Loading your requests...</p>' +
+        '</div>' +
+        '</div>';
+};
+// My Planting History page.
+pages['/planting-history'] = function () {
+    return '<div class="pagehead">' +
+        '<div>' +
+        '<h1>My Planting History</h1>' +
+        '<p>View your completed and ongoing planting activities.</p>' +
+        '</div>' +
+        '</div>' +
+
+        '<div class="card">' +
+        '<h2>My Planting Records</h2>' +
+        '<div id="my-planting-history-list">' +
+        '<p>Loading your planting history...</p>' +
         '</div>' +
         '</div>';
 };
@@ -1774,14 +1791,17 @@ async function remove(kind, id) {
                         '<td data-label="Seedlings">' + num(r.seedling_quantity) + '</td>' +
                         '<td data-label="Status">' + badge(r.status) + '</td>' +
 
-                        '<td data-label="Action">' +
-                            (r.status === 'planting_ongoing'
-                                ? '<button class="btn" type="button" data-finish-request="' +
-                                esc(r.request_id) + '">Finish Planting</button>'
-                                : '-') +
-                        '</td>' +
+                            '<td data-label="Action">' +
+            (r.status === 'arrived_at_site'
+                ? '<button class="btn" type="button" data-start-request="' +
+                esc(r.request_id) + '">Start Planting</button>'
+                : r.status === 'planting_ongoing'
+                    ? '<button class="btn" type="button" data-finish-request="' +
+                    esc(r.request_id) + '">Finish Planting</button>'
+                    : '-') +
+        '</td>' +
 
-                        '</tr>';
+                                
                         '</tr>';
                 }).join('') +
 
@@ -1863,7 +1883,69 @@ if (location.hash.indexOf('#/planting-requests') === 0) {
     });
 }
 
+    // Load the logged-in user's planting history.
+if (location.hash.indexOf('#/planting-history') === 0) {
+    fetch('https://tpms-zvee.onrender.com/api/planting-requests/history', {
+        credentials: 'include'
+    })
+    .then(function (response) {
+        return response.json();
+    })
+    .then(function (result) {
+        var box = document.getElementById('my-planting-history-list');
 
+        if (!box) return;
+
+        if (!result.success) {
+            box.innerHTML = '<p class="empty">Could not load your planting history.</p>';
+            return;
+        }
+
+        if (!result.history || !result.history.length) {
+            box.innerHTML = '<p class="empty">You have no planting history yet.</p>';
+            return;
+        }
+
+        box.innerHTML = '<div class="tablewrap"><table class="stack">' +
+            '<thead><tr>' +
+            '<th>Tree Species</th>' +
+            '<th>Planting Site</th>' +
+            '<th>Quantity</th>' +
+            '<th>Date Started</th>' +
+            '<th>Time Started</th>' +
+            '<th>Date Finished</th>' +
+            '<th>Time Finished</th>' +
+            '<th>Status</th>' +
+            '</tr></thead><tbody>' +
+
+            result.history.map(function (r) {
+                var started = r.started_at ? new Date(r.started_at) : null;
+                var finished = r.finished_at ? new Date(r.finished_at) : null;
+
+                return '<tr>' +
+                    '<td data-label="Tree Species">' + esc(r.species_name || '') + '</td>' +
+                    '<td data-label="Planting Site">' + esc(r.site_name || '') + '</td>' +
+                    '<td data-label="Quantity">' + num(r.seedling_quantity) + '</td>' +
+                    '<td data-label="Date Started">' + (started ? started.toLocaleDateString() : '-') + '</td>' +
+                    '<td data-label="Time Started">' + (started ? started.toLocaleTimeString() : '-') + '</td>' +
+                    '<td data-label="Date Finished">' + (finished ? finished.toLocaleDateString() : '-') + '</td>' +
+                    '<td data-label="Time Finished">' + (finished ? finished.toLocaleTimeString() : '-') + '</td>' +
+                    '<td data-label="Status">' + badge(r.status) + '</td>' +
+                    '</tr>';
+            }).join('') +
+
+            '</tbody></table></div>';
+    })
+    .catch(function (error) {
+        console.error('Planting history error:', error);
+
+        var box = document.getElementById('my-planting-history-list');
+
+        if (box) {
+            box.innerHTML = '<p class="empty">Unable to connect to the server.</p>';
+        }
+    });
+}
     var tg = app.querySelector('.navtoggle'), nav = document.getElementById('mainnav');
     if (tg) tg.onclick = function () { var o = nav.classList.toggle('open'); tg.setAttribute('aria-expanded', o ? 'true' : 'false'); };
     var batch = document.getElementById('batch_id'), qty = document.getElementById('quantity'), hint = document.getElementById('stockhint');
@@ -2022,7 +2104,50 @@ document.addEventListener('input', function (e) {
 });
 
 document.addEventListener('click', async function (e) {
-   var t = e.target.closest ? e.target.closest('[data-del],[data-toggle],[data-reconcile],[data-finish-request],[data-request-action],a[data-confirm]') : null; if (!t) return;
+   var t = e.target.closest ? e.target.closest('[data-del],[data-toggle],[data-reconcile],[data-finish-request],[data-start-request],[data-request-action],a[data-confirm]') : null;
+    if (!t) return;
+    // Start planting.
+if (t.hasAttribute('data-start-request')) {
+    e.preventDefault();
+
+    var requestId = t.getAttribute('data-start-request');
+
+    if (!window.confirm('Are you ready to start planting?')) {
+        return;
+    }
+
+    t.disabled = true;
+    t.textContent = 'Starting...';
+
+    try {
+        var response = await fetch(
+            'https://tpms-zvee.onrender.com/api/planting-requests/' +
+            encodeURIComponent(requestId) + '/start',
+            {
+                method: 'PATCH',
+                credentials: 'include'
+            }
+        );
+
+        var result = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || 'Unable to start planting.');
+        }
+
+        flash('success', 'Planting started successfully!');
+        render();
+
+    } catch (error) {
+        console.error('Start planting error:', error);
+        flash('error', error.message || 'Unable to start planting.');
+
+        t.disabled = false;
+        t.textContent = 'Start Planting';
+    }
+
+    return;
+}
    // Approve or reject a planting request.
 if (t.hasAttribute('data-request-action')) {
     e.preventDefault();
