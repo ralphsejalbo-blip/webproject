@@ -2531,6 +2531,7 @@ app.get(
 // Only administrators can change request statuses.
 
 
+
 app.patch(
     '/api/admin/planting-requests/:id/status',
     requireAuth,
@@ -2567,7 +2568,7 @@ app.patch(
             connection = await db.getConnection();
             await connection.beginTransaction();
 
-            // Lock the request so it cannot be approved twice.
+            // Lock the request.
             const [requests] = await connection.query(
                 `SELECT *
                  FROM planting_requests
@@ -2587,7 +2588,7 @@ app.patch(
 
             const request = requests[0];
 
-            // Approval and rejection are only allowed for pending requests.
+            // Approval and rejection are only allowed once.
             if (
                 status === 'approved' ||
                 status === 'rejected'
@@ -2602,7 +2603,6 @@ app.patch(
                 }
             }
 
-            // Do not allow rejected or completed requests to be changed.
             if (
                 request.status === 'rejected' ||
                 request.status === 'completed'
@@ -2615,7 +2615,7 @@ app.patch(
                 });
             }
 
-            // Deduct seedlings ONLY when approving a pending request.
+            // Deduct stock only when approving.
             if (status === 'approved') {
                 if (!request.species_id) {
                     await connection.rollback();
@@ -2633,11 +2633,11 @@ app.patch(
 
                     return res.status(400).json({
                         success: false,
-                        message: 'Invalid seedling quantity in this request.'
+                        message: 'Invalid seedling quantity.'
                     });
                 }
 
-                // Lock all batches for the requested species.
+                // Lock batches belonging to the requested species.
                 const [batches] = await connection.query(
                     `SELECT batch_id, quantity_available
                      FROM batches
@@ -2665,7 +2665,6 @@ app.patch(
                     });
                 }
 
-                // Deduct from batches until the requested quantity is covered.
                 let remaining = quantity;
 
                 for (const batch of batches) {
@@ -2682,6 +2681,7 @@ app.patch(
                         remaining
                     );
 
+                    // Deduct stock.
                     const [stockUpdate] = await connection.query(
                         `UPDATE batches
                          SET quantity_available = quantity_available - ?
@@ -2696,9 +2696,25 @@ app.patch(
 
                     if (stockUpdate.affectedRows !== 1) {
                         throw new Error(
-                            'Failed to deduct seedling stock safely.'
+                            'Failed to deduct seedling stock.'
                         );
                     }
+
+                    // Remember which batch supplied the seedlings.
+                    await connection.query(
+                        `INSERT INTO planting_request_batches
+                        (
+                            request_id,
+                            batch_id,
+                            quantity_deducted
+                        )
+                        VALUES (?, ?, ?)`,
+                        [
+                            requestId,
+                            batch.batch_id,
+                            deduction
+                        ]
+                    );
 
                     remaining -= deduction;
                 }
@@ -2710,7 +2726,7 @@ app.patch(
                 }
             }
 
-            // Update the request after the stock deduction succeeds.
+            // Update request status.
             await connection.query(
                 `UPDATE planting_requests
                  SET
