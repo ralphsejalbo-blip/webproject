@@ -2530,11 +2530,14 @@ app.get(
 // 4. ADMIN APPROVE, REJECT, OR UPDATE REQUEST STATUS
 // Only administrators can change request statuses.
 
+
 app.patch(
     '/api/admin/planting-requests/:id/status',
     requireAuth,
     requireRole('admin'),
     async (req, res) => {
+        let connection;
+
         try {
             const requestId = Number(req.params.id);
             const { status, admin_notes } = req.body;
@@ -2561,11 +2564,158 @@ app.patch(
                 });
             }
 
-            const [result] = await db.query(
+            connection = await db.getConnection();
+            await connection.beginTransaction();
+
+            // Lock the request so it cannot be approved twice.
+            const [requests] = await connection.query(
+                `SELECT *
+                 FROM planting_requests
+                 WHERE request_id = ?
+                 FOR UPDATE`,
+                [requestId]
+            );
+
+            if (requests.length === 0) {
+                await connection.rollback();
+
+                return res.status(404).json({
+                    success: false,
+                    message: 'Planting request not found.'
+                });
+            }
+
+            const request = requests[0];
+
+            // Approval and rejection are only allowed for pending requests.
+            if (
+                status === 'approved' ||
+                status === 'rejected'
+            ) {
+                if (request.status !== 'pending') {
+                    await connection.rollback();
+
+                    return res.status(400).json({
+                        success: false,
+                        message: 'This request has already been reviewed.'
+                    });
+                }
+            }
+
+            // Do not allow rejected or completed requests to be changed.
+            if (
+                request.status === 'rejected' ||
+                request.status === 'completed'
+            ) {
+                await connection.rollback();
+
+                return res.status(400).json({
+                    success: false,
+                    message: 'This request can no longer be updated.'
+                });
+            }
+
+            // Deduct seedlings ONLY when approving a pending request.
+            if (status === 'approved') {
+                if (!request.species_id) {
+                    await connection.rollback();
+
+                    return res.status(400).json({
+                        success: false,
+                        message: 'This request has no selected seedling species.'
+                    });
+                }
+
+                const quantity = Number(request.seedling_quantity);
+
+                if (!Number.isInteger(quantity) || quantity <= 0) {
+                    await connection.rollback();
+
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Invalid seedling quantity in this request.'
+                    });
+                }
+
+                // Lock all batches for the requested species.
+                const [batches] = await connection.query(
+                    `SELECT batch_id, quantity_available
+                     FROM batches
+                     WHERE species_id = ?
+                     ORDER BY batch_id
+                     FOR UPDATE`,
+                    [request.species_id]
+                );
+
+                const availableStock = batches.reduce(
+                    (total, batch) =>
+                        total + Number(batch.quantity_available || 0),
+                    0
+                );
+
+                if (availableStock < quantity) {
+                    await connection.rollback();
+
+                    return res.status(400).json({
+                        success: false,
+                        message:
+                            'Not enough seedlings available. Only ' +
+                            availableStock +
+                            ' are currently available.'
+                    });
+                }
+
+                // Deduct from batches until the requested quantity is covered.
+                let remaining = quantity;
+
+                for (const batch of batches) {
+                    if (remaining <= 0) break;
+
+                    const batchStock = Number(
+                        batch.quantity_available || 0
+                    );
+
+                    if (batchStock <= 0) continue;
+
+                    const deduction = Math.min(
+                        batchStock,
+                        remaining
+                    );
+
+                    const [stockUpdate] = await connection.query(
+                        `UPDATE batches
+                         SET quantity_available = quantity_available - ?
+                         WHERE batch_id = ?
+                           AND quantity_available >= ?`,
+                        [
+                            deduction,
+                            batch.batch_id,
+                            deduction
+                        ]
+                    );
+
+                    if (stockUpdate.affectedRows !== 1) {
+                        throw new Error(
+                            'Failed to deduct seedling stock safely.'
+                        );
+                    }
+
+                    remaining -= deduction;
+                }
+
+                if (remaining > 0) {
+                    throw new Error(
+                        'Could not deduct the complete requested quantity.'
+                    );
+                }
+            }
+
+            // Update the request after the stock deduction succeeds.
+            await connection.query(
                 `UPDATE planting_requests
                  SET
                     status = ?,
-                    admin_notes = ?,
+                    admin_notes = COALESCE(?, admin_notes),
                     reviewed_by = CASE
                         WHEN ? IN ('approved', 'rejected')
                         THEN ?
@@ -2574,35 +2724,46 @@ app.patch(
                  WHERE request_id = ?`,
                 [
                     status,
-                    admin_notes ? admin_notes.trim() : null,
+                    admin_notes != null ? admin_notes.trim() : null,
                     status,
                     req.user.user_id,
                     requestId
                 ]
             );
 
-            if (result.affectedRows === 0) {
-                return res.status(404).json({
-                    success: false,
-                    message: 'Planting request not found.'
-                });
-            }
+            await connection.commit();
 
             res.json({
                 success: true,
-                message: `Planting request status updated to ${status}.`
+                message:
+                    status === 'approved'
+                        ? 'Request approved and seedlings deducted from stock.'
+                        : `Planting request status updated to ${status}.`
             });
 
         } catch (error) {
-            console.error('Update planting request status error:', error);
+            if (connection) {
+                await connection.rollback();
+            }
+
+            console.error(
+                'Update planting request status error:',
+                error
+            );
 
             res.status(500).json({
                 success: false,
                 message: 'Failed to update planting request.'
             });
+
+        } finally {
+            if (connection) {
+                connection.release();
+            }
         }
     }
 );
+
 
 
 // 5. USER MARKS PLANTING AS FINISHED
