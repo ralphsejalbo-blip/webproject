@@ -1896,7 +1896,49 @@ document.addEventListener('input', function (e) {
 });
 
 document.addEventListener('click', async function (e) {
-    var t = e.target.closest ? e.target.closest('[data-del],[data-toggle],[data-reconcile],a[data-confirm]') : null; if (!t) return;
+    var t = e.target.closest ? e.target.closest('[data-del],[data-toggle],[data-reconcile],[data-finish-request],a[data-confirm]') : null; if (!t) return;
+    if (t.hasAttribute('data-finish-request')) {
+    e.preventDefault();
+
+    var requestId = t.getAttribute('data-finish-request');
+
+    if (!window.confirm('Are you sure you have finished this planting?')) {
+        return;
+    }
+
+    t.disabled = true;
+    t.textContent = 'Submitting...';
+
+    try {
+        var response = await fetch('https://tpms-zvee.onrender.com/api/plantings', {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                request_id: requestId
+            })
+        });
+
+        var result = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || 'Could not finish planting.');
+        }
+
+        flash('success', 'Planting submitted for admin verification.');
+        render();
+
+    } catch (error) {
+        console.error('Finish planting error:', error);
+        flash('error', error.message || 'Unable to submit planting.');
+        t.disabled = false;
+        t.textContent = 'Finish Planting';
+    }
+
+    return;
+}
     var c = t.getAttribute('data-confirm'); if (c && !window.confirm(c)) { e.preventDefault(); return; }
     if (t.hasAttribute('data-del')) {
     e.preventDefault();
