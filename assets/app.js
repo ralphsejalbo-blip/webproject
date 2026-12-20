@@ -1822,9 +1822,9 @@ if (location.hash.indexOf('#/planting-requests') === 0) {
             '<th>Site</th>' +
             '<th>Seedling</th>' +
             '<th>Date</th>' +
-            '<th>Time</th>' +
             '<th>Quantity</th>' +
             '<th>Status</th>' +
+            '<th>Action</th>' +
             '</tr></thead><tbody>' +
 
             result.requests.map(function (r) {
@@ -1835,7 +1835,19 @@ if (location.hash.indexOf('#/planting-requests') === 0) {
                     '<td data-label="Date">' + esc(String(r.requested_date).slice(0, 10)) + '</td>' +
                     '<td data-label="Time">' + esc(r.requested_time) + '</td>' +
                     '<td data-label="Quantity">' + num(r.seedling_quantity) + '</td>' +
-                    '<td data-label="Status">' + badge(r.status) + '</td>' +
+                    
+'<td data-label="Status">' + badge(r.status) + '</td>' +
+
+'<td data-label="Action">' +
+    (r.status === 'pending'
+        ? '<button class="btn small" type="button" data-request-action="approved" data-request-id="' +
+          esc(r.request_id) + '">Approve</button> ' +
+          '<button class="btn small danger" type="button" data-request-action="rejected" data-request-id="' +
+          esc(r.request_id) + '">Reject</button>'
+        : '-') +
+'</td>' +
+'</tr>';
+
                     '</tr>';
             }).join('') +
 
