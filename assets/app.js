@@ -1718,14 +1718,14 @@ async function remove(kind, id) {
                         '<td data-label="Seedlings">' + num(r.seedling_quantity) + '</td>' +
                         '<td data-label="Status">' + badge(r.status) + '</td>' +
 
-'<td data-label="Action">' +
-    (r.status === 'planting_ongoing'
-        ? '<button class="btn" type="button" data-finish-request="' +
-          esc(r.request_id) + '">Finish Planting</button>'
-        : '-') +
-'</td>' +
+                        '<td data-label="Action">' +
+                            (r.status === 'planting_ongoing'
+                                ? '<button class="btn" type="button" data-finish-request="' +
+                                esc(r.request_id) + '">Finish Planting</button>'
+                                : '-') +
+                        '</td>' +
 
-'</tr>';
+                        '</tr>';
                         '</tr>';
                 }).join('') +
 
