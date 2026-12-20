@@ -2578,6 +2578,11 @@ app.patch(
             if (status === 'approved') {
                 const speciesId = request.species_id;
                 const quantity = Number(request.seedling_quantity);
+                console.log('APPROVAL DEBUG:', {
+    speciesId: speciesId,
+    quantity: quantity,
+    request: request
+});
 
                 if (
                     !speciesId ||
