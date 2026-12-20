@@ -841,11 +841,22 @@ pages['/my-requests'] = function () {
             '</option>';
     }).join('');
 
-    var speciesOptions = S.species.map(function (s) {
-        return '<option value="' + esc(s.species_id) + '">' +
-            esc(s.common_name) +
-            '</option>';
-    }).join('');
+   
+var speciesOptions = S.species.map(function (s) {
+    var available = S.batches
+        .filter(function (b) {
+            return b.species_id === s.species_id;
+        })
+        .reduce(function (total, b) {
+            return total + Number(b.quantity_available || 0);
+        }, 0);
+
+    return '<option value="' + esc(s.species_id) + '">' +
+        esc(s.common_name) +
+        ' (' + available + ' available)' +
+        '</option>';
+}).join('');
+
 
     return '<div class="pagehead">' +
         '<div><h1>My Planting Requests</h1>' +
