@@ -833,10 +833,17 @@ pages['/batches'] = function (P) {
   };
 
   
+
 pages['/my-requests'] = function () {
     var siteOptions = S.sites.map(function (s) {
         return '<option value="' + esc(s.site_id) + '">' +
             esc(s.site_name) +
+            '</option>';
+    }).join('');
+
+    var speciesOptions = S.species.map(function (s) {
+        return '<option value="' + esc(s.species_id) + '">' +
+            esc(s.common_name) +
             '</option>';
     }).join('');
 
@@ -854,6 +861,12 @@ pages['/my-requests'] = function () {
         '<select name="site_id" required>' +
         '<option value="">Select a planting site</option>' +
         siteOptions +
+        '</select>' +
+
+        '<label>Seedling Species</label>' +
+        '<select name="species_id" required>' +
+        '<option value="">Select a seedling species</option>' +
+        speciesOptions +
         '</select>' +
 
         '<label>Preferred Date</label>' +
