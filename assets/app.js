@@ -907,6 +907,20 @@ var speciesOptions = S.species.map(function (s) {
         '</div>';
 };
 
+pages['/planting-requests'] = function () {
+    return '<div class="pagehead">' +
+        '<div><h1>Manage Planting Requests</h1>' +
+        '<p>Review and manage planting appointment requests.</p></div>' +
+        '</div>' +
+
+        '<div class="card">' +
+        '<h2>All Planting Requests</h2>' +
+        '<div id="admin-planting-requests-list">' +
+        '<p>Loading planting requests...</p>' +
+        '</div>' +
+        '</div>';
+};
+
 
   var ROLES = ['admin', 'coordinator', 'volunteer'];
   pages['/users'] = function (P) {
@@ -1778,6 +1792,64 @@ async function remove(kind, id) {
             if (box) box.innerHTML = '<p class="empty">Unable to connect to the server.</p>';
         });
     }
+
+// Load all planting requests for administrators.
+if (location.hash.indexOf('#/planting-requests') === 0) {
+    fetch('https://tpms-zvee.onrender.com/api/admin/planting-requests', {
+        credentials: 'include'
+    })
+    .then(function (response) {
+        return response.json();
+    })
+    .then(function (result) {
+        var box = document.getElementById('admin-planting-requests-list');
+
+        if (!box) return;
+
+        if (!result.success) {
+            box.innerHTML = '<p class="empty">Could not load planting requests.</p>';
+            return;
+        }
+
+        if (!result.requests || !result.requests.length) {
+            box.innerHTML = '<p class="empty">No planting requests have been submitted.</p>';
+            return;
+        }
+
+        box.innerHTML = '<div class="tablewrap"><table class="stack">' +
+            '<thead><tr>' +
+            '<th>Requester</th>' +
+            '<th>Site</th>' +
+            '<th>Seedling</th>' +
+            '<th>Date</th>' +
+            '<th>Time</th>' +
+            '<th>Quantity</th>' +
+            '<th>Status</th>' +
+            '</tr></thead><tbody>' +
+
+            result.requests.map(function (r) {
+                return '<tr>' +
+                    '<td data-label="Requester">' + esc(r.full_name || 'Unknown') + '</td>' +
+                    '<td data-label="Site">' + esc(r.site_name || '') + '</td>' +
+                    '<td data-label="Seedling">' + esc(r.seedling_name || r.species_id || '') + '</td>' +
+                    '<td data-label="Date">' + esc(String(r.requested_date).slice(0, 10)) + '</td>' +
+                    '<td data-label="Time">' + esc(r.requested_time) + '</td>' +
+                    '<td data-label="Quantity">' + num(r.seedling_quantity) + '</td>' +
+                    '<td data-label="Status">' + badge(r.status) + '</td>' +
+                    '</tr>';
+            }).join('') +
+
+            '</tbody></table></div>';
+    })
+    .catch(function (error) {
+        console.error('Admin planting requests error:', error);
+        var box = document.getElementById('admin-planting-requests-list');
+        if (box) {
+            box.innerHTML = '<p class="empty">Unable to connect to the server.</p>';
+        }
+    });
+}
+
 
     var tg = app.querySelector('.navtoggle'), nav = document.getElementById('mainnav');
     if (tg) tg.onclick = function () { var o = nav.classList.toggle('open'); tg.setAttribute('aria-expanded', o ? 'true' : 'false'); };
