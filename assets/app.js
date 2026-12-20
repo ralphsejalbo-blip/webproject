@@ -137,11 +137,13 @@ function save() {
     ['/species', 'Species'],
     ['/batches', 'Seedlings'],
     ['/reports', 'Reports'],
-    ['/my-requests', 'My Planting Requests']
+   
 ];
 
 if (role() === 'admin') {
     items.push(['/planting-requests', 'Manage Requests']);
+} else {
+    items.push(['/my-requests', 'My Planting Requests']);
 }
     if (role() === 'admin') items.push(['/users', 'Users'], ['/activity', 'Audit log']);
     if (u) {
