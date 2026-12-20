@@ -2022,7 +2022,65 @@ document.addEventListener('input', function (e) {
 });
 
 document.addEventListener('click', async function (e) {
-    var t = e.target.closest ? e.target.closest('[data-del],[data-toggle],[data-reconcile],[data-finish-request],a[data-confirm]') : null; if (!t) return;
+   var t = e.target.closest ? e.target.closest('[data-del],[data-toggle],[data-reconcile],[data-finish-request],[data-request-action],a[data-confirm]') : null; if (!t) return;
+   // Approve or reject a planting request.
+if (t.hasAttribute('data-request-action')) {
+    e.preventDefault();
+
+    var requestId = t.getAttribute('data-request-id');
+    var newStatus = t.getAttribute('data-request-action');
+
+    var actionName = newStatus === 'approved' ? 'approve' : 'reject';
+
+    if (!window.confirm('Are you sure you want to ' + actionName + ' this planting request?')) {
+        return;
+    }
+
+    t.disabled = true;
+    t.textContent = 'Processing...';
+
+    try {
+        var response = await fetch(
+            'https://tpms-zvee.onrender.com/api/admin/planting-requests/' +
+            encodeURIComponent(requestId) + '/status',
+            {
+                method: 'PATCH',
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    status: newStatus
+                })
+            }
+        );
+
+        var result = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || 'Unable to update request.');
+        }
+
+        flash(
+            'success',
+            newStatus === 'approved'
+                ? 'Planting request approved successfully!'
+                : 'Planting request rejected successfully!'
+        );
+
+        render();
+
+    } catch (error) {
+        console.error('Request approval error:', error);
+
+        flash('error', error.message || 'Unable to update planting request.');
+
+        t.disabled = false;
+        t.textContent = newStatus === 'approved' ? 'Approve' : 'Reject';
+    }
+
+    return;
+}
     if (t.hasAttribute('data-finish-request')) {
     e.preventDefault();
 
