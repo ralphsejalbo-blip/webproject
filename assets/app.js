@@ -759,9 +759,11 @@ pages['/batches'] = function (P) {
     '<th>Source Nursery</th>' +
     '<th>Date</th>' +
     '<th>Time</th>' +
-    '<th>Quantity</th>' +
-    '<th>Status</th>' +
-    '<th>Action</th>' +
+   '<th>Quantity</th>' +
+'<th>Started At</th>' +
+'<th>Finished At</th>' +
+'<th>Status</th>' +
+'<th>Action</th>' +
     '</tr>' +
     '</thead>' +
 
@@ -1857,8 +1859,17 @@ if (location.hash.indexOf('#/planting-requests') === 0) {
                     '<td data-label="Date">' + esc(String(r.requested_date).slice(0, 10)) + '</td>' +
                     '<td data-label="Time">' + esc(r.requested_time) + '</td>' +
                     '<td data-label="Quantity">' + num(r.seedling_quantity) + '</td>' +
+
+'<td data-label="Started At">' +
+    (r.started_at ? esc(String(r.started_at)) : '-') +
+'</td>' +
+
+'<td data-label="Finished At">' +
+    (r.finished_at ? esc(String(r.finished_at)) : '-') +
+'</td>' +
                     
 '<td data-label="Status">' + badge(r.status) + '</td>' +
+
 
 '<td data-label="Action">' +
     (r.status === 'pending'
@@ -1875,9 +1886,15 @@ if (location.hash.indexOf('#/planting-requests') === 0) {
                 '<option value="shipping" ' + (r.status === 'shipping' ? 'selected' : '') + '>In Shipment</option>' +
                 '<option value="arrived_at_site" ' + (r.status === 'arrived_at_site' ? 'selected' : '') + '>Arrived at Site</option>' +
             '</select>'
-            : '-'
+
+            : r.status === 'awaiting_verification'
+                ? '<button class="btn small" type="button" data-verify-request="' +
+                  esc(r.request_id) + '">Verify & Complete</button>'
+
+                : '-'
     ) +
 '</td>' +
+
 
                     '</tr>';
             }).join('') +
@@ -2219,6 +2236,53 @@ if (t.hasAttribute('data-request-action')) {
 
     return;
 }
+
+// ADMIN VERIFIES PLANTING
+if (t.hasAttribute('data-verify-request')) {
+    e.preventDefault();
+
+    var requestId = t.getAttribute('data-verify-request');
+
+    if (!window.confirm(
+        'Are you sure you want to verify and complete this planting request?'
+    )) {
+        return;
+    }
+
+    t.disabled = true;
+    t.textContent = 'Verifying...';
+
+    try {
+        var response = await fetch(
+            'https://tpms-zvee.onrender.com/api/admin/planting-requests/' +
+            encodeURIComponent(requestId) + '/verify',
+            {
+                method: 'PATCH',
+                credentials: 'include'
+            }
+        );
+
+        var result = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || 'Unable to verify planting.');
+        }
+
+        flash('success', 'Planting successfully verified and completed!');
+        render();
+
+    } catch (error) {
+        console.error('Planting verification error:', error);
+
+        flash('error', error.message || 'Unable to verify planting.');
+
+        t.disabled = false;
+        t.textContent = 'Verify & Complete';
+    }
+
+    return;
+}
+
     if (t.hasAttribute('data-finish-request')) {
     e.preventDefault();
 
