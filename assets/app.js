@@ -1866,7 +1866,17 @@ if (location.hash.indexOf('#/planting-requests') === 0) {
           esc(r.request_id) + '">Approve</button> ' +
           '<button class="btn small danger" type="button" data-request-action="rejected" data-request-id="' +
           esc(r.request_id) + '">Reject</button>'
-        : '-') +
+
+        : ['approved', 'in_warehouse', 'shipping', 'arrived_at_site'].includes(r.status)
+            ? '<select class="form-control" data-request-status="' +
+              esc(r.request_id) + '">' +
+                '<option value="approved" ' + (r.status === 'approved' ? 'selected' : '') + '>Approved</option>' +
+                '<option value="in_warehouse" ' + (r.status === 'in_warehouse' ? 'selected' : '') + '>In Warehouse</option>' +
+                '<option value="shipping" ' + (r.status === 'shipping' ? 'selected' : '') + '>In Shipment</option>' +
+                '<option value="arrived_at_site" ' + (r.status === 'arrived_at_site' ? 'selected' : '') + '>Arrived at Site</option>' +
+            '</select>'
+            : '-'
+    ) +
 '</td>' +
 
                     '</tr>';
@@ -2263,10 +2273,77 @@ if (t.hasAttribute('data-request-action')) {
     else if (t.hasAttribute('data-toggle')) { var u = by(S.users, 'user_id', t.getAttribute('data-toggle')); if (u) { u.status = u.status === 'active' ? 'inactive' : 'active'; audit('UPDATE', 'user', u.user_id, 'Status ' + u.status); save(); flash('success', 'Account ' + (u.status === 'active' ? 'activated' : 'deactivated') + '.'); } render(); }
     else if (t.hasAttribute('data-reconcile')) { var n = 0; S.batches.forEach(function (b) { var av = Math.max(0, b.quantity_total - plantedFrom(b.batch_id)); if (av !== b.quantity_available) { b.quantity_available = av; n++; } }); audit('RECONCILE', 'batch', null, n + ' batches corrected'); save(); flash('success', 'Stock reconciled (' + n + ' batch row' + (n === 1 ? '' : 's') + ' corrected).'); render(); }
   });
-  document.addEventListener('change', function (e) {
-    var id = e.target.getAttribute && e.target.getAttribute('data-userrole'); if (!id || role() !== 'admin') return;
-    var u = by(S.users, 'user_id', id); if (u && u.user_id !== user().user_id) { u.role = e.target.value; audit('UPDATE', 'user', id, 'Role ' + u.role); save(); flash('success', 'Role updated to ' + u.role + '.'); render(); }
-  });
+ document.addEventListener('change', async function (e) {
+
+    // Admin updates planting request delivery status.
+    var requestId = e.target.getAttribute &&
+        e.target.getAttribute('data-request-status');
+
+    if (requestId && role() === 'admin') {
+
+        var newStatus = e.target.value;
+
+        if (!window.confirm(
+            'Are you sure you want to update the delivery status to ' +
+            newStatus.replace(/_/g, ' ') + '?'
+        )) {
+            render();
+            return;
+        }
+
+        e.target.disabled = true;
+
+        try {
+            var response = await fetch(
+                'https://tpms-zvee.onrender.com/api/admin/planting-requests/' +
+                encodeURIComponent(requestId) + '/status',
+                {
+                    method: 'PATCH',
+                    credentials: 'include',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        status: newStatus
+                    })
+                }
+            );
+
+            var result = await response.json();
+
+            if (!response.ok || !result.success) {
+                throw new Error(result.message || 'Unable to update delivery status.');
+            }
+
+            flash('success', 'Delivery status updated successfully!');
+            render();
+
+        } catch (error) {
+            console.error('Delivery status error:', error);
+            flash('error', error.message || 'Unable to update delivery status.');
+            render();
+        }
+
+        return;
+    }
+
+    // Existing user-role update.
+    var id = e.target.getAttribute &&
+        e.target.getAttribute('data-userrole');
+
+    if (!id || role() !== 'admin') return;
+
+    var u = by(S.users, 'user_id', id);
+
+    if (u && u.user_id !== user().user_id) {
+        u.role = e.target.value;
+        audit('UPDATE', 'user', id, 'Role ' + u.role);
+        save();
+        flash('success', 'Role updated to ' + u.role + '.');
+        render();
+    }
+
+});
   window.addEventListener('hashchange', render);
 
   // Ask PHP whether this browser still has a valid server-side login session.

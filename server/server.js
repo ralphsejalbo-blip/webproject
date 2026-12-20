@@ -1708,27 +1708,26 @@ app.delete(
 // ==========================================
 
 // CREATE NEW PLANTING
-
 app.post(
     '/api/plantings',
     requireAuth,
-    requireRole('admin', 'volunteer', 'coordinator'),
+    requireRole('admin','volunteer', 'coordinator'),
     async (req, res) => {
+
         const {
             batch_id,
             site_id,
             quantity,
             planting_date,
-            notes,
-            request_id
+            notes
         } = req.body;
 
         const plantedQuantity = Number(quantity);
-        const requestId = request_id == null || request_id === ''
-            ? null
-            : Number(request_id);
 
+        // Validate submitted information.
         if (
+            typeof batch_id !== 'string' ||
+            !batch_id.trim() ||
             typeof site_id !== 'string' ||
             !site_id.trim() ||
             !Number.isInteger(plantedQuantity) ||
@@ -1739,27 +1738,7 @@ app.post(
         ) {
             return res.status(400).json({
                 success: false,
-                message: 'Please provide a valid site, quantity, and planting date.'
-            });
-        }
-
-        if (
-            requestId !== null &&
-            (!Number.isInteger(requestId) || requestId <= 0)
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: 'Invalid planting request ID.'
-            });
-        }
-
-        if (
-            requestId === null &&
-            (typeof batch_id !== 'string' || !batch_id.trim())
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: 'Please select a seedling batch.'
+                message: 'Please provide a valid batch, site, quantity, and planting date.'
             });
         }
 
@@ -1779,177 +1758,44 @@ app.post(
             connection = await db.getConnection();
             await connection.beginTransaction();
 
-            let batch;
-            let requestAllocations = [];
+            // Lock the batch so simultaneous planting requests
+            // cannot use the same remaining stock.
+            const [batches] = await connection.query(
+                `SELECT
+                    b.batch_id,
+                    b.species_id,
+                    b.quantity_available,
+                    s.common_name
+                 FROM batches b
+                 INNER JOIN species s
+                    ON s.species_id = b.species_id
+                 WHERE b.batch_id = ?
+                 FOR UPDATE`,
+                [batch_id.trim()]
+            );
 
-            // APPROVED REQUEST PLANTING
-            if (requestId !== null) {
-                const [requests] = await connection.query(
-                    `SELECT *
-                     FROM planting_requests
-                     WHERE request_id = ?
-                     FOR UPDATE`,
-                    [requestId]
-                );
+            if (batches.length === 0) {
+                await connection.rollback();
 
-                if (requests.length === 0) {
-                    await connection.rollback();
-
-                    return res.status(404).json({
-                        success: false,
-                        message: 'Planting request not found.'
-                    });
-                }
-
-                const request = requests[0];
-
-                if (
-                    Number(request.user_id) !== Number(req.user.user_id) &&
-                    req.user.role !== 'admin'
-                ) {
-                    await connection.rollback();
-
-                    return res.status(403).json({
-                        success: false,
-                        message: 'You cannot complete another user’s planting request.'
-                    });
-                }
-
-                if (request.status !== 'planting_ongoing') {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: 'This request is not currently ready for planting.'
-                    });
-                }
-
-                if (
-                    plantedQuantity !== Number(request.seedling_quantity)
-                ) {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: 'The planting quantity must match the approved request quantity.'
-                    });
-                }
-
-                const [existing] = await connection.query(
-                    `SELECT ID
-                     FROM plantings_db
-                     WHERE request_id = ?`,
-                    [requestId]
-                );
-
-                if (existing.length > 0) {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: 'A planting record already exists for this request.'
-                    });
-                }
-
-                const [allocations] = await connection.query(
-                    `SELECT
-                        prb.batch_id,
-                        prb.quantity_deducted,
-                        b.species_id
-                     FROM planting_request_batches prb
-                     INNER JOIN batches b
-                        ON b.batch_id = prb.batch_id
-                     WHERE prb.request_id = ?
-                     ORDER BY prb.batch_id`,
-                    [requestId]
-                );
-
-                if (allocations.length === 0) {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: 'No seedling batch allocations were found for this request.'
-                    });
-                }
-
-                const allocatedQuantity = allocations.reduce(
-                    (total, item) =>
-                        total + Number(item.quantity_deducted),
-                    0
-                );
-
-                if (allocatedQuantity !== plantedQuantity) {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: 'The recorded batch allocations do not match the approved quantity.'
-                    });
-                }
-
-                for (const item of allocations) {
-                    if (item.species_id !== request.species_id) {
-                        await connection.rollback();
-
-                        return res.status(400).json({
-                            success: false,
-                            message: 'A batch does not match the requested seedling species.'
-                        });
-                    }
-                }
-
-                requestAllocations = allocations;
-                batch = requestAllocations[0];
-
-                // Verify the planting site matches the request.
-                if (request.site_id !== site_id.trim()) {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: 'The selected site does not match the approved request.'
-                    });
-                }
-
-            } else {
-                // DIRECT PLANTING
-                const [batches] = await connection.query(
-                    `SELECT
-                        b.batch_id,
-                        b.species_id,
-                        b.quantity_available,
-                        s.common_name
-                     FROM batches b
-                     INNER JOIN species s
-                        ON s.species_id = b.species_id
-                     WHERE b.batch_id = ?
-                     FOR UPDATE`,
-                    [batch_id.trim()]
-                );
-
-                if (batches.length === 0) {
-                    await connection.rollback();
-
-                    return res.status(404).json({
-                        success: false,
-                        message: 'Selected seedling batch was not found.'
-                    });
-                }
-
-                batch = batches[0];
-
-                if (Number(batch.quantity_available) < plantedQuantity) {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: `Not enough seedlings. Available stock: ${batch.quantity_available}.`
-                    });
-                }
+                return res.status(404).json({
+                    success: false,
+                    message: 'Selected seedling batch was not found.'
+                });
             }
 
-            // Verify planting site.
+            const batch = batches[0];
+
+            // Check available seedlings.
+            if (Number(batch.quantity_available) < plantedQuantity) {
+                await connection.rollback();
+
+                return res.status(400).json({
+                    success: false,
+                    message: `Not enough seedlings. Available stock: ${batch.quantity_available}.`
+                });
+            }
+
+            // Get the selected planting site.
             const [sites] = await connection.query(
                 `SELECT site_id, site_name
                  FROM sites
@@ -1968,32 +1814,7 @@ app.post(
 
             const site = sites[0];
 
-            // Get the species name.
-            let speciesName;
-
-            if (requestId !== null) {
-                const [species] = await connection.query(
-                    `SELECT common_name
-                     FROM species
-                     WHERE species_id = ?`,
-                    [requestAllocations[0].species_id]
-                );
-
-                if (species.length === 0) {
-                    await connection.rollback();
-
-                    return res.status(404).json({
-                        success: false,
-                        message: 'Requested seedling species was not found.'
-                    });
-                }
-
-                speciesName = species[0].common_name;
-            } else {
-                speciesName = batch.common_name;
-            }
-
-            // Save planting record.
+            // Save the planting record.
             const [result] = await connection.query(
                 `INSERT INTO plantings_db
                 (
@@ -2006,76 +1827,57 @@ app.post(
                     Alive,
                     plantedBy,
                     planted_by_user_id,
-                    notes,
-                    request_id
+                    notes
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
-                    requestId !== null ? null : batch.batch_id,
+                    batch.batch_id,
                     site.site_id,
                     planting_date,
-                    speciesName,
+                    batch.common_name,
                     site.site_name,
                     plantedQuantity,
                     plantedQuantity,
                     req.user.full_name,
                     req.user.user_id,
-                    notes ? notes.trim() : null,
-                    requestId
+                    notes ? notes.trim() : null
                 ]
             );
 
-            // Deduct stock only for direct plantings.
-            // Approved requests already deducted stock during approval.
-            if (requestId === null) {
-                const [stockUpdate] = await connection.query(
-                    `UPDATE batches
-                     SET quantity_available = quantity_available - ?
-                     WHERE batch_id = ?
-                       AND quantity_available >= ?`,
-                    [
-                        plantedQuantity,
-                        batch.batch_id,
-                        plantedQuantity
-                    ]
-                );
+            // Deduct the seedlings from available batch stock.
+            const [stockUpdate] = await connection.query(
+                `UPDATE batches
+                 SET quantity_available = quantity_available - ?
+                 WHERE batch_id = ?
+                   AND quantity_available >= ?`,
+                [
+                    plantedQuantity,
+                    batch.batch_id,
+                    plantedQuantity
+                ]
+            );
 
-                if (stockUpdate.affectedRows !== 1) {
-                    throw new Error('Unable to update seedling stock.');
-                }
+            if (stockUpdate.affectedRows !== 1) {
+                throw new Error('Unable to update seedling stock.');
             }
 
-            // Move approved request to awaiting verification.
-          if (requestId !== null) {
-    await connection.query(
-        `UPDATE planting_requests
-         SET status = 'awaiting_verification',
-             finished_at = NOW()
-         WHERE request_id = ?
-           AND status = 'planting_ongoing'`,
-        [requestId]
-    );
-}
-
+            // Save both operations together.
             await connection.commit();
 
             res.status(201).json({
                 success: true,
-                message: requestId !== null
-                    ? 'Planting completed and sent for admin verification.'
-                    : 'Planting record successfully saved!',
+                message: 'Planting record successfully saved!',
                 planting: {
                     planting_id: result.insertId,
-                    batch_id: requestId !== null ? null : batch.batch_id,
+                    batch_id: batch.batch_id,
                     site_id: site.site_id,
                     planting_date,
-                    species_name: speciesName,
+                    species_name: batch.common_name,
                     site_name: site.site_name,
                     quantity: plantedQuantity,
                     trees_alive: plantedQuantity,
                     plantedBy: req.user.full_name,
                     planted_by: req.user.user_id,
-                    request_id: requestId,
                     notes: notes ? notes.trim() : null
                 }
             });
@@ -2491,14 +2293,10 @@ const plantingRequestStatuses = [
 // 1. SUBMIT A PLANTING REQUEST
 // All logged-in users can submit requests.
 
-
 app.post('/api/planting-requests', requireAuth, async (req, res) => {
-    let connection;
-
     try {
         const {
             site_id,
-            species_id,
             requested_date,
             requested_time,
             seedling_quantity,
@@ -2510,8 +2308,6 @@ app.post('/api/planting-requests', requireAuth, async (req, res) => {
         if (
             typeof site_id !== 'string' ||
             !site_id.trim() ||
-            typeof species_id !== 'string' ||
-            !species_id.trim() ||
             typeof requested_date !== 'string' ||
             !/^\d{4}-\d{2}-\d{2}$/.test(requested_date) ||
             isNaN(Date.parse(requested_date + 'T00:00:00Z')) ||
@@ -2536,83 +2332,35 @@ app.post('/api/planting-requests', requireAuth, async (req, res) => {
             });
         }
 
-        connection = await db.getConnection();
-        await connection.beginTransaction();
-
         // Check that the selected site exists.
-        const [sites] = await connection.query(
+        const [sites] = await db.query(
             'SELECT site_id FROM sites WHERE site_id = ?',
             [site_id.trim()]
         );
 
         if (sites.length === 0) {
-            await connection.rollback();
             return res.status(404).json({
                 success: false,
                 message: 'Selected planting site was not found.'
             });
         }
 
-        // Get the actual seedling name from the database.
-        const [species] = await connection.query(
-            'SELECT species_id, common_name FROM species WHERE species_id = ?',
-            [species_id.trim()]
-        );
-
-        if (species.length === 0) {
-            await connection.rollback();
-            return res.status(404).json({
-                success: false,
-                message: 'Selected seedling species was not found.'
-            });
-        }
-
-        // Lock all batches belonging to this species.
-        const [batches] = await connection.query(
-            `SELECT batch_id, quantity_available
-             FROM batches
-             WHERE species_id = ?
-             FOR UPDATE`,
-            [species_id.trim()]
-        );
-
-        // Combine stock from all batches.
-        const availableStock = batches.reduce(
-            (total, batch) =>
-                total + Number(batch.quantity_available || 0),
-            0
-        );
-
-        if (quantity > availableStock) {
-            await connection.rollback();
-
-            return res.status(400).json({
-                success: false,
-                message: 'Not enough seedlings available. Only ' +
-                    availableStock + ' are currently available.'
-            });
-        }
-
-        // Save the request without deducting inventory.
-        const [result] = await connection.query(
+        // Always use the logged-in user's ID.
+        const [result] = await db.query(
             `INSERT INTO planting_requests
             (
                 user_id,
                 site_id,
-                species_id,
-                seedling_name,
                 requested_date,
                 requested_time,
                 seedling_quantity,
                 message,
                 status
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+            VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
             [
                 req.user.user_id,
                 site_id.trim(),
-                species[0].species_id,
-                species[0].common_name,
                 requested_date,
                 requested_time.trim(),
                 quantity,
@@ -2620,35 +2368,21 @@ app.post('/api/planting-requests', requireAuth, async (req, res) => {
             ]
         );
 
-        await connection.commit();
-
         res.status(201).json({
             success: true,
             message: 'Planting appointment request submitted successfully.',
-            request_id: result.insertId,
-            seedling_name: species[0].common_name,
-            available_stock: availableStock
+            request_id: result.insertId
         });
 
     } catch (error) {
-        if (connection) {
-            await connection.rollback();
-        }
-
         console.error('Submit planting request error:', error);
 
         res.status(500).json({
             success: false,
             message: 'Failed to submit planting request.'
         });
-
-    } finally {
-        if (connection) {
-            connection.release();
-        }
     }
 });
-
 
 
 // 2. VIEW MY PLANTING REQUESTS
@@ -2683,43 +2417,6 @@ app.get('/api/planting-requests/my', requireAuth, async (req, res) => {
     }
 });
 
-// Get the logged-in user's planting history.
-app.get('/api/planting-requests/history', requireAuth, async (req, res) => {
-    try {
-        const [history] = await db.query(
-            `SELECT
-                pr.request_id,
-                COALESCE(sp.common_name, pr.seedling_name, pr.species_id) AS species_name,
-                s.site_name,
-                pr.seedling_quantity,
-                pr.started_at,
-                pr.finished_at,
-                pr.status
-             FROM planting_requests pr
-             LEFT JOIN sites s
-                ON s.site_id = pr.site_id
-             LEFT JOIN species sp
-                ON sp.species_id = pr.species_id
-             WHERE pr.user_id = ?
-               AND pr.started_at IS NOT NULL
-             ORDER BY pr.started_at DESC`,
-            [req.user.user_id]
-        );
-
-        res.json({
-            success: true,
-            history
-        });
-
-    } catch (error) {
-        console.error('Planting history error:', error);
-
-        res.status(500).json({
-            success: false,
-            message: 'Unable to load your planting history.'
-        });
-    }
-});
 
 // 3. ADMIN VIEW ALL PLANTING REQUESTS
 // Only administrators can view all requests.
@@ -2765,74 +2462,11 @@ app.get(
 // 4. ADMIN APPROVE, REJECT, OR UPDATE REQUEST STATUS
 // Only administrators can change request statuses.
 
-
-// Start planting an approved request.
-app.patch(
-    '/api/planting-requests/:id/start',
-    requireAuth,
-    async (req, res) => {
-        const connection = await db.getConnection();
-
-        try {
-            const requestId = Number(req.params.id);
-
-            const [rows] = await connection.query(
-                `SELECT *
-                 FROM planting_requests
-                 WHERE request_id = ? AND user_id = ?
-                 FOR UPDATE`,
-                [requestId, req.user.user_id]
-            );
-app.patch
-            if (!rows.length) {
-                return res.status(404).json({
-                    success: false,
-                    message: 'Planting request not found.'
-                });
-            }
-
-            const request = rows[0];
-
-            if (request.status !== 'arrived_at_site') {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Your seedlings must arrive at the site before planting.'
-                });
-            }
-
-            await connection.query(
-                `UPDATE planting_requests
-                 SET status = 'planting_ongoing',
-                     started_at = NOW()
-                 WHERE request_id = ?`,
-                [requestId]
-            );
-
-            res.json({
-                success: true,
-                message: 'Planting started successfully!'
-            });
-
-        } catch (error) {
-            console.error('Start planting error:', error);
-
-            res.status(500).json({
-                success: false,
-                message: 'Unable to start planting.'
-            });
-
-        } finally {
-            connection.release();
-        }
-    }
-);
 app.patch(
     '/api/admin/planting-requests/:id/status',
     requireAuth,
     requireRole('admin'),
     async (req, res) => {
-        let connection;
-
         try {
             const requestId = Number(req.params.id);
             const { status, admin_notes } = req.body;
@@ -2859,16 +2493,76 @@ app.patch(
                 });
             }
 
+            const [result] = await db.query(
+                `UPDATE planting_requests
+                 SET
+                    status = ?,
+                    admin_notes = ?,
+                    reviewed_by = CASE
+                        WHEN ? IN ('approved', 'rejected')
+                        THEN ?
+                        ELSE reviewed_by
+                    END
+                 WHERE request_id = ?`,
+                [
+                    status,
+                    admin_notes ? admin_notes.trim() : null,
+                    status,
+                    req.user.user_id,
+                    requestId
+                ]
+            );
+
+            if (result.affectedRows === 0) {
+                return res.status(404).json({
+                    success: false,
+                    message: 'Planting request not found.'
+                });
+            }
+
+            res.json({
+                success: true,
+                message: `Planting request status updated to ${status}.`
+            });
+
+        } catch (error) {
+            console.error('Update planting request status error:', error);
+
+            res.status(500).json({
+                success: false,
+                message: 'Failed to update planting request.'
+            });
+        }
+    }
+);
+
+// 5. USER STARTS PLANTING
+app.patch(
+    '/api/planting-requests/:id/start',
+    requireAuth,
+    async (req, res) => {
+        let connection;
+
+        try {
+            const requestId = Number(req.params.id);
+
+            if (!Number.isInteger(requestId) || requestId <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid planting request ID.'
+                });
+            }
+
             connection = await db.getConnection();
             await connection.beginTransaction();
 
-            // Lock the request.
             const [requests] = await connection.query(
                 `SELECT *
                  FROM planting_requests
                  WHERE request_id = ?
+                   AND user_id = ?
                  FOR UPDATE`,
-                [requestId]
+                [requestId, req.user.user_id]
             );
 
             if (requests.length === 0) {
@@ -2880,175 +2574,28 @@ app.patch(
                 });
             }
 
-            const request = requests[0];
-
-            // Approval and rejection are only allowed once.
-            if (
-                status === 'approved' ||
-                status === 'rejected'
-            ) {
-                if (request.status !== 'pending') {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: 'This request has already been reviewed.'
-                    });
-                }
-            }
-
-            if (
-                request.status === 'rejected' ||
-                request.status === 'completed'
-            ) {
+            if (requests[0].status !== 'arrived_at_site') {
                 await connection.rollback();
 
                 return res.status(400).json({
                     success: false,
-                    message: 'This request can no longer be updated.'
+                    message: 'Seedlings must arrive at the site before planting.'
                 });
             }
 
-            // Deduct stock only when approving.
-            if (status === 'approved') {
-                if (!request.species_id) {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: 'This request has no selected seedling species.'
-                    });
-                }
-
-                const quantity = Number(request.seedling_quantity);
-
-                if (!Number.isInteger(quantity) || quantity <= 0) {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message: 'Invalid seedling quantity.'
-                    });
-                }
-
-                // Lock batches belonging to the requested species.
-                const [batches] = await connection.query(
-                    `SELECT batch_id, quantity_available
-                     FROM batches
-                     WHERE species_id = ?
-                     ORDER BY batch_id
-                     FOR UPDATE`,
-                    [request.species_id]
-                );
-
-                const availableStock = batches.reduce(
-                    (total, batch) =>
-                        total + Number(batch.quantity_available || 0),
-                    0
-                );
-
-                if (availableStock < quantity) {
-                    await connection.rollback();
-
-                    return res.status(400).json({
-                        success: false,
-                        message:
-                            'Not enough seedlings available. Only ' +
-                            availableStock +
-                            ' are currently available.'
-                    });
-                }
-
-                let remaining = quantity;
-
-                for (const batch of batches) {
-                    if (remaining <= 0) break;
-
-                    const batchStock = Number(
-                        batch.quantity_available || 0
-                    );
-
-                    if (batchStock <= 0) continue;
-
-                    const deduction = Math.min(
-                        batchStock,
-                        remaining
-                    );
-
-                    // Deduct stock.
-                    const [stockUpdate] = await connection.query(
-                        `UPDATE batches
-                         SET quantity_available = quantity_available - ?
-                         WHERE batch_id = ?
-                           AND quantity_available >= ?`,
-                        [
-                            deduction,
-                            batch.batch_id,
-                            deduction
-                        ]
-                    );
-
-                    if (stockUpdate.affectedRows !== 1) {
-                        throw new Error(
-                            'Failed to deduct seedling stock.'
-                        );
-                    }
-
-                    // Remember which batch supplied the seedlings.
-                    await connection.query(
-                        `INSERT INTO planting_request_batches
-                        (
-                            request_id,
-                            batch_id,
-                            quantity_deducted
-                        )
-                        VALUES (?, ?, ?)`,
-                        [
-                            requestId,
-                            batch.batch_id,
-                            deduction
-                        ]
-                    );
-
-                    remaining -= deduction;
-                }
-
-                if (remaining > 0) {
-                    throw new Error(
-                        'Could not deduct the complete requested quantity.'
-                    );
-                }
-            }
-
-            // Update request status.
             await connection.query(
                 `UPDATE planting_requests
-                 SET
-                    status = ?,
-                    admin_notes = COALESCE(?, admin_notes),
-                    reviewed_by = CASE
-                        WHEN ? IN ('approved', 'rejected')
-                        THEN ?
-                        ELSE reviewed_by
-                    END
+                 SET status = 'planting_ongoing',
+                     started_at = NOW()
                  WHERE request_id = ?`,
-                [
-                    status,
-                    admin_notes != null ? admin_notes.trim() : null,
-                    status,
-                    req.user.user_id,
-                    requestId
-                ]
+                [requestId]
             );
 
             await connection.commit();
 
             res.json({
                 success: true,
-                message:
-                    status === 'approved'
-                        ? 'Request approved and seedlings deducted from stock.'
-                        : `Planting request status updated to ${status}.`
+                message: 'Planting started successfully!'
             });
 
         } catch (error) {
@@ -3056,14 +2603,11 @@ app.patch(
                 await connection.rollback();
             }
 
-            console.error(
-                'Update planting request status error:',
-                error
-            );
+            console.error('Start planting error:', error);
 
             res.status(500).json({
                 success: false,
-                message: 'Failed to update planting request.'
+                message: 'Unable to start planting.'
             });
 
         } finally {
@@ -3073,9 +2617,6 @@ app.patch(
         }
     }
 );
-
-
-
 // 5. USER MARKS PLANTING AS FINISHED
 // Users can only finish their own ongoing planting request.
 // The administrator must verify it before it becomes completed.
@@ -3094,18 +2635,17 @@ app.patch(
                 });
             }
 
-                const [result] = await db.query(
-        `UPDATE planting_requests
-        SET status = 'awaiting_verification',
-            finished_at = NOW()
-        WHERE request_id = ?
-        AND user_id = ?
-        AND status = 'planting_ongoing'`,
-        [
-            requestId,
-            req.user.user_id
-    ]
-);
+            const [result] = await db.query(
+                `UPDATE planting_requests
+                 SET status = 'awaiting_verification'
+                 WHERE request_id = ?
+                   AND user_id = ?
+                   AND status = 'planting_ongoing'`,
+                [
+                    requestId,
+                    req.user.user_id
+                ]
+            );
 
             if (result.affectedRows === 0) {
                 return res.status(400).json({
